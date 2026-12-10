@@ -625,17 +625,19 @@ void loadGameState(double& balance, double& usdtWallet, double& poolPendingBalan
 			auto parse = [&](const std::string& key) -> std::string {
 				std::string exactKey = "\"" + key + "\"";
 				size_t p = line.find(exactKey);
-				if (p != std::string::npos) {
-					size_t c = line.find(':', p);
-					if (c != std::string::npos) {
-						std::string v = line.substr(c + 1);
-						size_t first = v.find_first_not_of(" \t\r\n\"");
-						if (first == std::string::npos) return "";
-						size_t last = v.find_last_not_of(" \t\r\n\",");
-						return v.substr(first, (last - first + 1));
-					}
+				if (p == std::string::npos) return "";
+				size_t c = line.find(':', p);
+				if (c == std::string::npos) return "";
+				std::string raw = trimAscii(line.substr(c + 1));
+				if (raw.empty()) return "";
+				if (!raw.empty() && raw.back() == ',') {
+					raw.pop_back();
+					raw = trimAscii(raw);
 				}
-				return "";
+				if (raw.size() >= 2 && raw.front() == '\"' && raw.back() == '\"') {
+					return raw.substr(1, raw.size() - 2);
+				}
+				return cleanJsonString(raw);
 			};
 
 			std::string v;
