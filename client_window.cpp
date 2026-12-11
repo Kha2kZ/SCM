@@ -210,13 +210,13 @@ static std::string hmacSha256Hex(const std::string& key, const std::string& msg)
 	return out;
 }
 
-std::string shellQuoteSingle(const std::string& s) {
-	std::string out = "'";
+std::string shellQuoteWin(const std::string& s) {
+	std::string out = "\"";
 	for (char c : s) {
-		if (c == '\'') out += "'\\''";
+		if (c == '\"') out += "\\\"";
 		else out += c;
 	}
-	out += "'";
+	out += "\"";
 	return out;
 }
 
@@ -316,7 +316,10 @@ std::string execCurl(const std::string& cmd) {
 	while (fgets(buffer, sizeof(buffer), pipe) != nullptr) {
 		result += buffer;
 	}
-	_pclose(pipe);
+	int rc = _pclose(pipe);
+	if (result.empty() && rc != 0) {
+		return "curl_exit_code=" + std::to_string(rc);
+	}
 	return result;
 }
 
@@ -347,7 +350,7 @@ std::string extractJsonValue(const std::string& json, const std::string& key) {
 }
 
 double fetchBtcUsdtRate() {
-	std::string res = execCurl("curl -s -L -m 5 'https://api.bybit.com/v5/market/tickers?category=spot&symbol=BTCUSDT'");
+	std::string res = execCurl("curl.exe -s -L -m 5 \"https://api.bybit.com/v5/market/tickers?category=spot&symbol=BTCUSDT\"");
 	if (!res.empty()) {
 		double p = safeStod(extractJsonValue(res, "lastPrice"), 0.0);
 		if (p > 0.0) return p;
@@ -414,13 +417,13 @@ bool sendBybitDemoAddMoney(const std::string& apiKey, const std::string& apiSecr
 		return false;
 	}
 
-	std::string curlCmd = "curl -s -S -L -m 10 -X POST 'https://api-demo.bybit.com/v5/account/demo-apply-money'"
-	                      " -H " + shellQuoteSingle("X-BAPI-API-KEY: " + cleanKey) +
-	                      " -H " + shellQuoteSingle("X-BAPI-TIMESTAMP: " + ts) +
-	                      " -H " + shellQuoteSingle("X-BAPI-RECV-WINDOW: " + recvWindow) +
-	                      " -H " + shellQuoteSingle("X-BAPI-SIGN: " + sign) +
-	                      " -H 'Content-Type: application/json'"
-	                      " --data-binary @" + shellQuoteSingle(usedBodyFile);
+	std::string curlCmd = "curl.exe -sS -L --max-time 10 -X POST " + shellQuoteWin("https://api-demo.bybit.com/v5/account/demo-apply-money") +
+	                      " -H " + shellQuoteWin("X-BAPI-API-KEY: " + cleanKey) +
+	                      " -H " + shellQuoteWin("X-BAPI-TIMESTAMP: " + ts) +
+	                      " -H " + shellQuoteWin("X-BAPI-RECV-WINDOW: " + recvWindow) +
+	                      " -H " + shellQuoteWin("X-BAPI-SIGN: " + sign) +
+	                      " -H " + shellQuoteWin("Content-Type: application/json") +
+	                      " --data-binary " + shellQuoteWin("@" + usedBodyFile);
 
 	std::string res = execCurl(curlCmd + " 2>&1");
 	std::remove(usedBodyFile.c_str());
@@ -713,7 +716,7 @@ void loadGameState(double& balance, double& usdtWallet, double& poolPendingBalan
 PoolJob requestPoolJob(const std::string& poolUrl, const std::string& workerName, const std::string& workerToken, int fallbackBlock, int fallbackDiff, double fallbackUnclaimed, bool exhausted = false) {
 	PoolJob job;
 	std::string jobUri = poolUrl + "/request_job?worker=" + workerName + "&token=" + workerToken + "&exhausted=" + (exhausted ? "1" : "0");
-	std::string resJson = execCurl("curl -s -L -A 'MinerClient' -m 8 " + shellQuoteSingle(jobUri));
+	std::string resJson = execCurl("curl.exe -s -L -A \"MinerClient\" -m 8 " + shellQuoteWin(jobUri));
 
 	if (resJson.empty()) return job;
 
@@ -1098,7 +1101,7 @@ void runPoolMining(double& walletBalance, double& usdtWallet, double& poolPendin
 			auto now = std::chrono::steady_clock::now();
 			if (std::chrono::duration_cast<std::chrono::seconds>(now - lastSyncCheck).count() >= 1) {
 				lastSyncCheck = now;
-				std::string statusJson = execCurl("curl -s -L -A 'MinerClient' -m 2 " + shellQuoteSingle(poolUrl + "/?worker=" + workerName));
+				std::string statusJson = execCurl("curl.exe -s -L -A \"MinerClient\" -m 2 " + shellQuoteWin(poolUrl + "/?worker=" + workerName));
 				if (!statusJson.empty()) {
 					std::string rBlk = extractJsonValue(statusJson, "block");
 					if (rBlk.empty()) rBlk = extractJsonValue(statusJson, "block_index");
@@ -1132,7 +1135,7 @@ void runPoolMining(double& walletBalance, double& usdtWallet, double& poolPendin
 			double durationSec = std::chrono::duration<double>(blockEndTime - blockStartTime).count();
 
 			std::string payload = "{\"worker\":\"" + workerName + "\",\"token\":\"" + workerToken + "\",\"block_index\":" + std::to_string(poolBlockIndex) + ",\"winning_nonce\":" + std::to_string(winningNonce) + ",\"duration_sec\":" + std::to_string(durationSec) + "}";
-			std::string submitRes = execCurl("curl -s -L -A 'MinerClient' -m 8 -X POST " + shellQuoteSingle(poolUrl + "/submit") + " -H 'Content-Type: application/json' -d " + shellQuoteSingle(payload));
+			std::string submitRes = execCurl("curl.exe -s -L -A \"MinerClient\" -m 8 -X POST " + shellQuoteWin(poolUrl + "/submit") + " -H \"Content-Type: application/json\" -d " + shellQuoteWin(payload));
 
 			std::string status = cleanJsonString(extractJsonValue(submitRes, "status"));
 			double dynamicReward = 0.000005 * std::pow(1.6, poolDifficulty - 1);
@@ -1304,7 +1307,7 @@ void runPoolOptions(double& walletBalance, double& usdtWallet, double poolPendin
 	int pChoice = 0;
 	while (true) {
 		if (!poolUrl.empty() && !workerName.empty()) {
-			std::string uncRes = execCurl("curl -s -L -A 'MinerClient' -m 4 " + shellQuoteSingle(poolUrl + "/unclaimed?worker=" + workerName));
+			std::string uncRes = execCurl("curl.exe -s -L -A \"MinerClient\" -m 4 " + shellQuoteWin(poolUrl + "/unclaimed?worker=" + workerName));
 			if (!uncRes.empty()) {
 				std::string uStr = extractJsonValue(uncRes, "unclaimed_pool");
 				if (uStr.empty()) uStr = extractJsonValue(uncRes, "pool_balance");
@@ -1350,7 +1353,7 @@ void runPoolOptions(double& walletBalance, double& usdtWallet, double poolPendin
 				std::cout << "Set name: ";
 				std::cin >> inputName;
 
-				std::string chkRes = execCurl("curl -s -L -A 'MinerClient' -m 5 " + shellQuoteSingle(poolUrl + "/check_name?worker=" + inputName));
+				std::string chkRes = execCurl("curl.exe -s -L -A \"MinerClient\" -m 5 " + shellQuoteWin(poolUrl + "/check_name?worker=" + inputName));
 				if (chkRes.empty() || chkRes.find("\"available\"") == std::string::npos) {
 					std::cout << "[ERROR] Cannot reach or parse Pool Host at " << poolUrl << "\n";
 					std::this_thread::sleep_for(std::chrono::seconds(2));
@@ -1366,7 +1369,7 @@ void runPoolOptions(double& walletBalance, double& usdtWallet, double poolPendin
 				std::cin >> inputToken;
 
 				std::string payload = "{\"worker\":\"" + inputName + "\",\"token\":\"" + inputToken + "\"}";
-				std::string regRes = execCurl("curl -s -L -A 'MinerClient' -m 8 -X POST " + shellQuoteSingle(poolUrl + "/register_worker") + " -H 'Content-Type: application/json' -d " + shellQuoteSingle(payload));
+				std::string regRes = execCurl("curl.exe -s -L -A \"MinerClient\" -m 8 -X POST " + shellQuoteWin(poolUrl + "/register_worker") + " -H \"Content-Type: application/json\" -d " + shellQuoteWin(payload));
 				std::string regSt = cleanJsonString(extractJsonValue(regRes, "status"));
 				if (regSt == "ok") {
 					workerName = inputName;
@@ -1390,7 +1393,7 @@ void runPoolOptions(double& walletBalance, double& usdtWallet, double poolPendin
 				std::cin >> inputToken;
 
 				std::string payload = "{\"worker\":\"" + inputName + "\",\"token\":\"" + inputToken + "\"}";
-				std::string authRes = execCurl("curl -s -L -A 'MinerClient' -m 8 -X POST " + shellQuoteSingle(poolUrl + "/auth_worker") + " -H 'Content-Type: application/json' -d " + shellQuoteSingle(payload));
+				std::string authRes = execCurl("curl.exe -s -L -A \"MinerClient\" -m 8 -X POST " + shellQuoteWin(poolUrl + "/auth_worker") + " -H \"Content-Type: application/json\" -d " + shellQuoteWin(payload));
 				if (cleanJsonString(extractJsonValue(authRes, "status")) == "ok") {
 					workerName = inputName;
 					workerToken = inputToken;
@@ -1414,7 +1417,7 @@ void runPoolOptions(double& walletBalance, double& usdtWallet, double poolPendin
 				std::this_thread::sleep_for(std::chrono::seconds(1));
 			} else {
 				std::string payload = "{\"worker\":\"" + workerName + "\",\"token\":\"" + workerToken + "\"}";
-				std::string res = execCurl("curl -s -L -A 'MinerClient' -m 8 -X POST " + shellQuoteSingle(poolUrl + "/claim_distribution") + " -H 'Content-Type: application/json' -d " + shellQuoteSingle(payload));
+				std::string res = execCurl("curl.exe -s -L -A \"MinerClient\" -m 8 -X POST " + shellQuoteWin(poolUrl + "/claim_distribution") + " -H \"Content-Type: application/json\" -d " + shellQuoteWin(payload));
 				std::string status = cleanJsonString(extractJsonValue(res, "status"));
 				if (status == "claimed") {
 					double claimed = safeStod(extractJsonValue(res, "claimed"), 0.0);
