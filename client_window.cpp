@@ -237,6 +237,24 @@ std::string getCurrentTime() {
 	return oss.str();
 }
 
+static std::mutex gLogMutex;
+static std::ofstream gLogFile;
+
+void initLogFile(const std::string& path = "crypto_miner\\console_output.log") {
+	std::lock_guard<std::mutex> lock(gLogMutex);
+	if (!gLogFile.is_open()) {
+		gLogFile.open(path, std::ios::out | std::ios::app);
+	}
+}
+
+void writeLogToFile(const std::string& msg) {
+	std::lock_guard<std::mutex> lock(gLogMutex);
+	if (gLogFile.is_open()) {
+		gLogFile << "[" << getCurrentTime() << "] " << msg << "\n";
+		gLogFile.flush();
+	}
+}
+
 inline std::string cleanJsonString(std::string val) {
 	val.erase(std::remove(val.begin(), val.end(), '\"'), val.end());
 	val.erase(std::remove(val.begin(), val.end(), '\''), val.end());
@@ -607,9 +625,10 @@ void saveGameState(double balance, double usdtWallet, double poolPendingBalance,
 	       << " \"security_checksum\": " << checksum << "\n"
 	       << "}\n";
 
-	std::ofstream outFile(SAVE_FILE_PATH, std::ios::out | std::ios::trunc);
+	std::ofstream outFile(SAVE_FILE_PATH, std::ios::out | std::ios::trunc | std::ios::binary);
 	if (outFile.is_open()) {
-		outFile << buffer.str();
+		const std::string data = buffer.str();
+		outFile.write(data.data(), static_cast<std::streamsize>(data.size()));
 		outFile.flush();
 		outFile.close();
 	}
@@ -799,9 +818,12 @@ static inline void mineNonceRange(
 				if (nonceIdx >= targetLog) {
 					if (nextLogNonce.compare_exchange_strong(targetLog, targetLog + outputRate)) {
 						std::string currentHashStr = formatHashToString(arr_s1[i], arr_s2[i]);
-						std::lock_guard<std::mutex> lock(coutMutex);
-						std::cout << "nonce=" << COLOR_YELLOW << targetLog << COLOR_RESET
-						          << " hash=" << COLOR_RED << currentHashStr << COLOR_RESET << "\n";
+						{
+							std::lock_guard<std::mutex> lock(coutMutex);
+							std::cout << "nonce=" << COLOR_YELLOW << targetLog << COLOR_RESET
+							          << " hash=" << COLOR_RED << currentHashStr << COLOR_RESET << std::endl;
+						}
+						writeLogToFile("nonce=" + std::to_string(targetLog) + " hash=" + currentHashStr);
 					}
 				}
 			}
@@ -839,9 +861,12 @@ static inline void mineNonceRange(
 			if (currentNonce >= targetLog) {
 				if (nextLogNonce.compare_exchange_strong(targetLog, targetLog + outputRate)) {
 					std::string currentHashStr = formatHashToString(state1, state2);
-					std::lock_guard<std::mutex> lock(coutMutex);
-					std::cout << "nonce=" << COLOR_YELLOW << targetLog << COLOR_RESET
-					          << " hash=" << COLOR_RED << currentHashStr << COLOR_RESET << "\n";
+					{
+						std::lock_guard<std::mutex> lock(coutMutex);
+						std::cout << "nonce=" << COLOR_YELLOW << targetLog << COLOR_RESET
+						          << " hash=" << COLOR_RED << currentHashStr << COLOR_RESET << std::endl;
+					}
+					writeLogToFile("nonce=" + std::to_string(targetLog) + " hash=" + currentHashStr);
 				}
 			}
 		}
@@ -953,7 +978,8 @@ void runLocalMining(double& walletBalance, double& usdtWallet, double poolPendin
 				std::this_thread::sleep_for(std::chrono::milliseconds(300));
 			}
 		} else {
-			std::cout << "\n[ABORT] Interrupted by user. Returning to menu...\n";
+			std::cout << "\n[ABORT] Interrupted by user. Returning to menu..." << std::endl;
+			writeLogToFile("[ABORT] Interrupted by user.");
 			saveGameState(walletBalance, usdtWallet, poolPendingBalance, blockIndex, difficulty, autoMineNext, autoDifficulty, targetHashrate, outputRate, isBanned, isSpeedModActive, isHackerModActive, inspectionWait, workerName, workerToken, authed, poolUrl, bybitApiKey, bybitApiSecret, apiValid);
 			std::this_thread::sleep_for(std::chrono::milliseconds(300));
 			miningSession = false;
@@ -1147,7 +1173,8 @@ void runPoolMining(double& walletBalance, double& usdtWallet, double& poolPendin
 			std::this_thread::sleep_for(std::chrono::milliseconds(150));
 			continue;
 		} else {
-			std::cout << "\n[ABORT] Interrupted by user. Returning to menu...\n";
+			std::cout << "\n[ABORT] Interrupted by user. Returning to menu..." << std::endl;
+			writeLogToFile("[ABORT] Interrupted by user.");
 			saveGameState(walletBalance, usdtWallet, poolPendingBalance, blockIndex, difficulty, autoMineNext, autoDifficulty, targetHashrate, outputRate, isBanned, isSpeedModActive, isHackerModActive, inspectionWait, workerName, workerToken, authed, poolUrl, bybitApiKey, bybitApiSecret, apiValid);
 			std::this_thread::sleep_for(std::chrono::milliseconds(300));
 			poolSession = false;
@@ -1193,7 +1220,7 @@ void runStandardOptions(double& walletBalance, double& usdtWallet, double poolPe
 
 		std::cout << " [" << idx << "] back_to_main\n";
 		int backChoiceId = idx;
-		std::cout << "root@miner/options# ";
+		std::cout << "root@miner/options# " << std::flush;
 
 		if (!(std::cin >> optChoice)) {
 			std::cin.clear();
@@ -1423,10 +1450,13 @@ int main() {
 	enableWinAnsiColors();
 	std::ios_base::sync_with_stdio(false);
 	std::cin.tie(NULL);
+	std::cout.setf(std::ios::unitbuf);
+	setvbuf(stdout, nullptr, _IONBF, 0);
 
 	try {
 		std::filesystem::create_directories("crypto_miner\\mods");
 	} catch (...) {}
+	initLogFile("crypto_miner\\console_output.log");
 
 	int difficulty = 3;
 	bool autoMineNext = true;
@@ -1483,7 +1513,7 @@ int main() {
 			if (loadedModsCount > 0) {
 				std::cout << loadedModsCount << " mod loaded\n";
 			}
-			std::cout << "root@miner:~# ";
+			std::cout << "root@miner:~# " << std::flush;
 
 			if (!(std::cin >> choice)) {
 				std::cin.clear();
@@ -1515,7 +1545,7 @@ int main() {
 			if (loadedModsCount > 0) {
 				std::cout << loadedModsCount << " mod loaded\n";
 			}
-			std::cout << "root@miner:~# ";
+			std::cout << "root@miner:~# " << std::flush;
 
 			if (!(std::cin >> choice)) {
 				std::cin.clear();
